@@ -171,13 +171,13 @@ function renderDashboard(model) {
   $('recent-items').innerHTML = state.items.length ? [...state.items].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 5).map(item => row(item, false)).join('') : empty('Start by adding your first note or word. / 添加第一条笔记开始学习');
 }
 function renderTracks(model){
- const groups=[['parenting','亲子英语','日常词汇、句型与表达'],['applied','应用语法','课堂讲过即同步出题，无需确认'],['system','系统语法','8周16节循序渐进小课']];
+ const groups=[['parenting','亲子英语','日常词汇、句型与表达'],['personal','个人英语提升','个人口语、语法、听力与发音'],['applied','应用语法','课堂讲过即同步出题，无需确认'],['system','系统语法','8周16节循序渐进小课']];
  $('learning-tracks').innerHTML=groups.map(([key,name,desc])=>{const active=model.records.filter(r=>r.track===key),locked=model.lockedRecords.filter(r=>r.track===key);return '<button class="track-card" data-action="open-track" data-track="'+key+'"><strong>'+html(name)+'</strong><span>'+html(desc)+'</span><small>'+active.length+' 道已解锁考题'+(locked.length?' · '+locked.length+' 道待学习':'')+'</small></button>';}).join('');
 }
 function renderLists() {
   const qn = norm($('notes-search').value), cat = $('notes-category').value;
   const track=$('notes-track').value;
-  const notes = noteItems().filter(item => (track==='all'||(track==='system'?isSystemGrammar(item):track==='applied'?isAppliedGrammar(item):!isSystemGrammar(item)&&!isAppliedGrammar(item))) && (!qn || [item.title, item.content_en, item.content_zh, item.examples, ...(item.tags || [])].join(' ').toLowerCase().includes(qn)) && (!cat || item.category === cat));
+  const notes = noteItems().filter(item => (track==='all'||(track==='system'?isSystemGrammar(item):track==='applied'?isAppliedGrammar(item):track==='personal'?isPersonalItem(item):!isSystemGrammar(item)&&!isAppliedGrammar(item)&&!isPersonalItem(item))) && (!qn || [item.title, item.content_en, item.content_zh, item.examples, ...(item.tags || [])].join(' ').toLowerCase().includes(qn)) && (!cat || item.category === cat));
   $('notes-list').innerHTML = notes.length ? notes.map(item => row(item)).join('') : empty('No matching notes / 暂无笔记');
   const qw = norm($('words-search').value);
   const words = wordItems().filter(item => !qw || [item.title, item.content_en, item.content_zh, item.examples].join(' ').toLowerCase().includes(qw));
@@ -280,9 +280,11 @@ const COURSE=[
 ];
 function isSystemGrammar(item){return item.category===GRAMMAR_CATEGORY || (item.tags||[]).includes(GRAMMAR_COURSE_TAG);}
 function isAppliedGrammar(item){return !isSystemGrammar(item)&&(/(?:\bgrammar\b|语法)/i.test(item.category||'') || (item.tags||[]).includes('grammar-applied'));}
+function isPersonalItem(item){return (item.tags||[]).includes('Personal English Improvement') || (item.tags||[]).includes('personal-english-import-v1');}
 function questionTrack(item,q){
   if(isSystemGrammar(item))return 'system';
   if(isAppliedGrammar(item))return 'applied';
+  if(isPersonalItem(item))return 'personal';
   if(q?.study_track==='applied' || /语法|grammar|时态|tense|主谓一致|第三人称单数|动词原形|动词变化|现在进行时|一般现在时|一般过去时|现在完成时|句型结构|纠错/i.test(q?.prompt||''))return 'applied';
   return 'parenting';
 }
@@ -445,13 +447,13 @@ function priorityQuestions(records) {
 }
 function dailyPlan(model) {
   const available=model.records.filter(r=>!r.today);
-  const parenting=available.filter(r=>r.track==='parenting');
-  const grammar=available.filter(r=>r.track!=='parenting' && (r.wrong||r.due||r.unseen));
-  const grammarDone=model.records.filter(r=>r.track!=='parenting'&&r.today).length;
+  const core=available.filter(r=>r.track==='parenting'||r.track==='personal');
+  const grammar=available.filter(r=>(r.track==='applied'||r.track==='system') && (r.wrong||r.due||r.unseen));
+  const grammarDone=model.records.filter(r=>(r.track==='applied'||r.track==='system')&&r.today).length;
   const remaining=Math.max(0,DAILY_TARGET-model.todayAnswered.size),tasks={wrong:[],due:[],new:[],grammar:[]};
   const grammarLimit=Math.min(remaining,Math.max(0,DAILY_GRAMMAR_CAP-grammarDone),grammar.length);
   tasks.grammar=priorityQuestions(grammar).slice(0,grammarLimit);
-  const queues={wrong:sortedWrong(parenting),due:sortedDue(parenting),new:spreadNew(parenting.filter(r=>r.unseen))};
+  const queues={wrong:sortedWrong(core),due:sortedDue(core),new:spreadNew(core.filter(r=>r.unseen))};
   let left=remaining-tasks.grammar.length;
   for(const [kind,quota] of [['wrong',5],['due',5],['new',5]]) {
     const take=Math.min(left,quota,queues[kind].length);
@@ -655,7 +657,7 @@ document.body.addEventListener('click', e => {
   if (action === 'new-word') openEditor('vocabulary');
   if (action === 'edit-item') { const item = state.items.find(x => x.id === id); if (item) openEditor(item.kind, item); }
   if (action === 'delete-item') void removeItem(id);
-  if (action === 'open-track') { if(el.dataset.track==='parenting'){$('notes-track').value='parenting';$('notes-category').value='';$('notes-search').value='';view('notebook');}else{view('grammar');if(el.dataset.track==='applied')$('applied-grammar').scrollIntoView({behavior:'smooth',block:'start'});} }
+  if (action === 'open-track') { if(el.dataset.track==='parenting'||el.dataset.track==='personal'){$('notes-track').value=el.dataset.track;$('notes-category').value='';$('notes-search').value='';view('notebook');}else{view('grammar');if(el.dataset.track==='applied')$('applied-grammar').scrollIntoView({behavior:'smooth',block:'start'});} }
   if (action === 'open-grammar-lesson') openGrammarLesson(id);
   if (action === 'complete-grammar-lesson') void completeGrammarLesson(id);
   if (action === 'complete-applied-self-study') void completeAppliedSelfStudy(id);
