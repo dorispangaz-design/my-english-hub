@@ -651,7 +651,7 @@ async function finishQuiz() {
     await saveExam(session,updated);
     for(const u of updated){const {expected_updated_at,...changes}=u;Object.assign(state.items.find(i=>i.id===u.id),changes);}
     if(!state.exams.some(e=>e.id===session.id))state.exams.unshift(session);
-    if(!CLOUD)local.save();q.stage='done';q.result=session;render();renderQuizResults();flash('Results saved / 成绩已保存');
+    if(!CLOUD)local.save();q.stage='done';q.result=session;render();renderQuizResults();void refreshErrorPatterns();flash('Results saved / 成绩已保存');
   }catch(e){flash('Could not save exam. '+errorMessage(e),'error');}
   finally{q.saving=false;if(submit)submit.disabled=false;}
 }
