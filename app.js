@@ -405,6 +405,18 @@ $('editor-form').addEventListener('submit', e => { e.preventDefault(); void save
 $('cancel-editor').addEventListener('click', () => $('editor-dialog').close()); $('close-editor').addEventListener('click', () => $('editor-dialog').close());
 $('import-file').addEventListener('change', async e => { try { await importBackup(e.target.files?.[0]); } catch (err) { flash(errorMessage(err), 'error'); } finally { e.target.value = ''; } });
 $('reset-password').addEventListener('click',async()=>{const email=$('auth-email').value.trim();if(!email){flash('Enter your email first / 请先填写邮箱','error');return;}try{const r=await fetch(urlFor('/auth/v1/recover?redirect_to='+encodeURIComponent(location.origin+location.pathname)),{method:'POST',headers:{apikey:CONFIG.supabasePublishableKey,'Content-Type':'application/json'},body:JSON.stringify({email})});if(!r.ok)throw Error('Password reset request failed');flash('If your account exists, check your email for a reset link.');}catch(e){flash(errorMessage(e),'error');}});
+$('resend-confirmation').addEventListener('click',async()=>{
+  const input=$('auth-email'),email=input.value.trim(),button=$('resend-confirmation'),help=$('auth-help');
+  if(!email||!input.checkValidity()){input.reportValidity();input.focus();help.textContent='Enter a valid registered email address. / 请输入已注册的有效邮箱。';return;}
+  button.disabled=true;help.textContent='Requesting a new verification email… / 正在请求验证邮件…';
+  try{
+    const response=await fetch(urlFor('/auth/v1/resend?redirect_to='+encodeURIComponent(location.origin+location.pathname)),{method:'POST',headers:{apikey:CONFIG.supabasePublishableKey,'Content-Type':'application/json'},body:JSON.stringify({type:'signup',email})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw Error(data.msg||data.message||data.error_description||'Could not resend verification email.');
+    help.textContent='If verification is still required, check your inbox and spam folder for the new email. Use the latest link, then sign in. / 若账号尚未验证，请查收最新邮件（含垃圾邮件），完成验证后登录。';
+  }catch(err){help.textContent='Could not send verification email / 验证邮件发送失败：'+errorMessage(err);}
+  finally{button.disabled=false;}
+});
 $('toggle-auth').addEventListener('click', () => { state.authMode = state.authMode === 'sign-in' ? 'sign-up' : 'sign-in'; updateAuthText(); });
 $('auth-form').addEventListener('submit', async e => { e.preventDefault(); const button = e.target.querySelector('button'); button.disabled = true; try { await cloudAuth($('auth-email').value.trim(), $('auth-password').value); } catch (err) { flash(errorMessage(err), 'error'); } finally { button.disabled = false; } });
 $('signout-button').addEventListener('click', async () => {
