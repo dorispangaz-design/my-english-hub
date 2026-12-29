@@ -224,24 +224,26 @@ function showRecallCard(){
  const en=$('recall-english-input');if(en)en.addEventListener('input',e=>{recallAnswer=e.target.value;const b=$('recall-card').querySelector('[data-action="check-recall-answer"]');if(b)b.disabled=!recallAnswer.trim();});
  const sent=$('recall-sentence-input');if(sent)sent.addEventListener('input',e=>{recallSentence=e.target.value;const b=$('recall-card').querySelector('[data-action="check-recall-sentence"]');if(b)b.disabled=!recallSentence.trim();});
 }
-function checkRecallAnswer(){
- const x=recallQueue[recallIndex];if(!x||!recallAnswer.trim())return;
- const clean=s=>String(s||'').toLowerCase().replace(/[’']/g,"'").replace(/[^a-z0-9' ]/g,' ').replace(/\s+/g,' ').trim();
- const accepted=[x.back,...(x.alternatives||[])].map(clean);
- const exact=accepted.includes(clean(recallAnswer));
- const near=accepted.some(v=>v&&clean(recallAnswer).includes(v)||clean(recallAnswer)&&v.includes(clean(recallAnswer)));
- recallFeedback={exact,message:exact?'Correct! Your expression matches an accepted answer. / 表达正确。':'Compare your wording with the reference. It may still be correct in context; this quick check only recognises exact saved answers. / 请对照参考表达。不同说法不一定错误，本检查只识别已保存的答案。'};
- recallStage=2;showRecallCard();
+async function callAiRecallGrade(stage,answer,sentence=''){
+ const x=recallQueue[recallIndex];if(!x)throw Error('No active recall card.');
+ if(!state.session?.access_token)throw Error('Please sign in again before AI grading.');
+ const endpoint=CONFIG.supabaseUrl.replace(/\/$/,'')+'/functions/v1/grade-english-recall';
+ const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',apikey:CONFIG.supabasePublishableKey,Authorization:'Bearer '+state.session.access_token},body:JSON.stringify({stage,prompt:x.front,meaning:x.front,target:x.back,answer,sentence,usage:x.usage_note||''})});
+ const data=await response.json().catch(()=>({error:'Invalid response from grading service.'}));
+ if(!response.ok)throw Error(data.error||data.message||'AI grading failed ('+response.status+').');
+ return data;
 }
-function checkRecallSentence(){
+async function checkRecallAnswer(){
+ const x=recallQueue[recallIndex];if(!x||!recallAnswer.trim())return;
+ const button=$('recall-card').querySelector('[data-action="check-recall-answer"]');if(button){button.disabled=true;button.textContent='AI is checking… / AI正在批改…';}
+ try{recallFeedback=await callAiRecallGrade('recall',recallAnswer);recallStage=2;showRecallCard();}
+ catch(e){if(button){button.disabled=false;button.textContent='Try again / 重试';}flash(errorMessage(e),'error');}
+}
+async function checkRecallSentence(){
  const x=recallQueue[recallIndex];if(!x||!recallSentence.trim())return;
- const clean=s=>String(s||'').toLowerCase().replace(/[^a-z0-9' ]/g,' ').replace(/\s+/g,' ').trim();
- const target=clean(x.back),sentence=clean(recallSentence),contains=target.length>3&&sentence.includes(target);
- const hasWords=target.split(' ').filter(w=>w.length>3).every(w=>sentence.includes(w));
- const sentenceOk=contains||hasWords;
- const usage=x.usage_note||'Use the expression in a sentence that fits its meaning and context.';
- recallFeedback={...recallFeedback,sentenceOk,sentenceMessage:sentenceOk?'Your sentence appears to include the target expression. Check that the meaning and grammar fit your intended situation. / 已包含目标表达，请再确认语境和语法。':'The target expression was not clearly detected. Review the phrase and try to use it naturally. This automatic check cannot judge every valid paraphrase. / 暂未识别到目标组块；请检查搭配。自动检查不能判断所有同义表达。 '+usage};
- recallStage=3;showRecallCard();
+ const button=$('recall-card').querySelector('[data-action="check-recall-sentence"]');if(button){button.disabled=true;button.textContent='AI is checking… / AI正在批改…';}
+ try{const feedback=await callAiRecallGrade('sentence',recallAnswer,recallSentence);recallFeedback={...recallFeedback,...feedback};recallStage=3;showRecallCard();}
+ catch(e){if(button){button.disabled=false;button.textContent='Try again / 重试';}flash(errorMessage(e),'error');}
 }
 async function rateRecall(rating){const x=recallQueue[recallIndex],days={again:0,hard:1,good:3,easy:7}[rating],next=new Date();next.setDate(next.getDate()+days);const at=new Date().toISOString();if(x.id){const patch={interval_days:days,repetitions:rating==='again'?0:(x.repetitions||0)+1,due_at:next.toISOString(),last_reviewed_at:at,last_rating:rating,last_recall_answer:recallAnswer,last_sentence_attempt:recallSentence,last_feedback:recallFeedback||{},updated_at:at};if(CLOUD)await api('/rest/v1/active_recall_cards?id=eq.'+x.id,{method:'PATCH',headers:{Prefer:'return=minimal'},body:patch});Object.assign(x,patch);const review={id:uid(),user_id:state.user.id,card_id:x.id,rating,reviewed_at:at,next_due_at:next.toISOString()};if(CLOUD)await api('/rest/v1/recall_reviews',{method:'POST',headers:{Prefer:'return=minimal'},body:review});state.recallReviews.unshift(review);}recallIndex++;recallRevealed=false;recallAnswer='';recallSentence='';recallFeedback=null;recallStage=1;showRecallCard();renderRecall();}
 function nodeKey(type,label){return type+'|'+norm(label);}
