@@ -84,7 +84,7 @@ async function paged(path) {
 async function loadCloud() {
   const user=await api('/auth/v1/user');
   const [items,exams,chunks,errors,paths]=await Promise.all([paged('/rest/v1/learning_items?select=*&order=created_at.desc,id.asc'),paged('/rest/v1/exam_sessions?select=*&order=created_at.desc,id.asc'),paged('/rest/v1/language_chunks?select=*&order=updated_at.desc'),paged('/rest/v1/error_patterns?select=*&order=occurrence_count.desc'),paged('/rest/v1/error_learning_paths?select=*&order=updated_at.desc')]);
-  state.items=items;state.exams=exams;state.chunks=chunks;state.errorPatterns=errors;state.errorPaths=paths;state.user=user;render();void refreshErrorPatterns();
+  state.items=items;state.exams=exams;state.chunks=chunks;state.errorPatterns=errors;state.errorPaths=paths;state.user=user;render();
 }
 async function upsertItems(items) {
   if (!items.length) return;
