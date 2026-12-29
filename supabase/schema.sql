@@ -79,3 +79,27 @@ create policy "exam sessions editable by owner" on public.exam_sessions
   with check ((select auth.uid()) = user_id);
 create policy "exam sessions deletable by owner" on public.exam_sessions
   for delete to authenticated using ((select auth.uid()) = user_id);
+
+alter table public.learning_items
+ add column if not exists question_bank jsonb not null default '[]'::jsonb check(jsonb_typeof(question_bank)='array'),
+ add column if not exists ipa_us text not null default '',
+ add column if not exists variants text not null default '',
+ add column if not exists collocations text not null default '';
+
+create or replace function public.save_learning_session(p_session jsonb,p_updates jsonb)
+returns void language plpgsql security invoker set search_path = '' as $$
+declare u jsonb; changed integer;
+begin
+ if auth.uid() is null then raise exception 'Authentication required'; end if;
+ if exists(select 1 from public.exam_sessions where id=(p_session->>'id')::uuid and user_id=auth.uid()) then return; end if;
+ insert into public.exam_sessions(id,user_id,mode,score,correct,total,self_graded,answers,created_at)
+ values((p_session->>'id')::uuid,auth.uid(),p_session->>'mode',(p_session->>'score')::integer,(p_session->>'correct')::integer,(p_session->>'total')::integer,(p_session->>'self_graded')::integer,p_session->'answers',(p_session->>'created_at')::timestamptz);
+ for u in select * from jsonb_array_elements(p_updates) loop
+  update public.learning_items set mastery_status=u->>'mastery_status',attempt_history=u->'attempt_history',next_review_at=(u->>'next_review_at')::timestamptz,updated_at=(u->>'updated_at')::timestamptz
+  where id=(u->>'id')::uuid and user_id=auth.uid() and updated_at=(u->>'expected_updated_at')::timestamptz;
+  get diagnostics changed=row_count;
+  if changed<>1 then raise exception 'Learning item changed in another tab or device; refresh and retry.'; end if;
+ end loop;
+end $$;
+revoke execute on function public.save_learning_session(jsonb,jsonb) from public,anon;
+grant execute on function public.save_learning_session(jsonb,jsonb) to authenticated;

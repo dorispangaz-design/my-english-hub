@@ -38,22 +38,15 @@ window.ENGLISH_HUB_CONFIG = {
 
 In **Authentication → URL Configuration**, add the public website's URL to the allowed redirect URLs if your account/email confirmation flow needs it. For email sign-up, users may need to confirm their email address before signing in; configure email delivery per Supabase guidance.
 
-## 3. Deploy publicly on Vercel
+## 3. Deploy on GitHub Pages
 
-1. Create a GitHub repository named `my-english-hub` and upload the files in this folder, retaining the folder structure.
-2. Connect GitHub to your Vercel account at https://vercel.com.
-3. Choose **Add New → Project → Import Git Repository** and select `my-english-hub`.
-4. **Framework preset:** Other. **Build command:** leave blank. **Output directory:** project root / default static output. Deploy.
-5. Vercel will return an actual HTTPS URL such as `https://my-english-hub-xyz.vercel.app`. Do not assume the exact subdomain until deployment confirms it.
-6. Open the link on a phone and another computer, sign in on both, and verify the same notes appear.
-
-For a no-build static app, an alternative is GitHub Pages or Netlify, although Vercel is the intended deployment target here.
+Repository Settings → Pages → Deploy from a branch → main → / (root). The live site is https://dorispangaz-design.github.io/my-english-hub/ . Set the Supabase Authentication URL Configuration Site URL to this address and add it to allowed Redirect URLs. No Vercel account is required.
 
 ## Data storage and security
 
 - In preview mode: browser `localStorage` only.
 - In cloud mode: Supabase `learning_items`, `exam_sessions` (per-user row-level security). Auth sessions are stored in browser localStorage.
-- JSON import creates new copies of learning items and starts those copies with a fresh learning history. It intentionally does not overwrite other users' data or import old exam scores.
+- JSON import restores notes, vocabulary, mastery and exam records as new copies; it never overwrites existing records. An explicit local-data migration is offered after cloud login.
 - The website does **not** include external AI-powered grading or speech analysis. Open-ended answers are explicitly marked self-graded; score accuracy therefore depends on the learner's assessment.
 - Take regular backups, keep private notes in your account, and consider Supabase paid backup features if you need strong recovery guarantees. No platform offers unconditional permanent retention.
 
@@ -68,8 +61,8 @@ For a no-build static app, an alternative is GitHub Pages or Netlify, although V
 
 ## Known limits before production
 
-- No AI-assisted question generation, listening assessment, audio playback or speech evaluation yet.
+- Question generation uses saved knowledge and user-authored answer keys. UK word audio uses the browser speech synthesizer if available; AI-assisted open-answer grading and speech assessment are not configured.
 - Human-graded answers are stored and shown as such, not silently auto-scored.
-- The small app downloads all notes for the current user, so pagination should be added for very large libraries.
-- A lost password is handled by Supabase's account recovery outside the current app; password reset UI is a future improvement.
+- Data is fetched in pages and exam saves use a transactional RPC with per-item version checking.
+- Password reset uses Supabase recovery links and requires the website to be in Auth redirect settings.
 - For production, review the database's Supabase Security Advisor and test sign-up, email verification, login, RLS isolation, backups and mobile compatibility.
