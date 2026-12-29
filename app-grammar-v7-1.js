@@ -570,7 +570,22 @@ function startDaily(task=null) {
 }
 function startDailyExam() {
   const model=studyModel();
-  beginQuiz('exam',selectStudyQuestions(model,'all','',5,'all'),'Daily mixed-skill exam / 每日综合能力测试');
+  const unlocked=model.records;
+  const pick=(category,predicate=()=>true)=>sample(unlocked.filter(r=>r.item.category===category&&predicate(r.q)),1)[0];
+  // A five-part performance check: transfer to a real situation, retrieve a chunk,
+  // generate a sentence, repair a known error, and paraphrase the same meaning.
+  const chosen=[
+    pick('Speaking Scenarios / 情境口语',q=>q.format==='scenario'),
+    pick('Language Chunks',q=>q.format==='self'),
+    pick('Sentence Pattern Drills',q=>q.format==='self'),
+    pick('Error Tracking',q=>q.format==='typed'),
+    pick('Paraphrasing',q=>q.format==='self')
+  ].filter(Boolean);
+  if(chosen.length!==5){
+    flash('The five skill areas are not all available yet. Please refresh your cloud records. / 五个专项题型尚未全部加载，请刷新云端数据。','error');
+    return;
+  }
+  beginQuiz('exam',chosen,'5-part Speaking & Automaticity Check / 五项口语自动化能力测试');
 }
 function readQuizInputs() {
   if (!state.quiz) return;
