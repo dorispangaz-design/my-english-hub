@@ -555,7 +555,7 @@ function startDaily(task=null) {
 }
 function startDailyExam() {
   const model=studyModel();
-  beginQuiz('exam',selectStudyQuestions(model,'all','',5,'parenting'),'Optional daily exam / 可选今日考试');
+  beginQuiz('exam',selectStudyQuestions(model,'all','',5,'all'),'Daily mixed-skill exam / 每日综合能力测试');
 }
 function readQuizInputs() {
   if (!state.quiz) return;
