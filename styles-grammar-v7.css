@@ -37,3 +37,6 @@
 @media(max-width:600px){.study-time-grid{grid-template-columns:1fr}}
 
 .study-time-button{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;background:#fff;border:1px solid var(--border);border-radius:9px;padding:12px 14px;color:var(--text);font:inherit;font-size:12px;cursor:pointer;transition:border-color .15s,background .15s}.study-time-button:hover{border-color:var(--teal);background:#f3f9f6}.study-time-button span{color:var(--teal);font-weight:700;white-space:nowrap}.timed-task-panel{margin-top:14px;border-color:#cfe2d8;background:#fbfdfc}.timed-task-panel ol{padding-left:22px;color:var(--text);font-size:13px}.timed-task-panel li{margin:7px 0}.timed-example{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px}.timed-response{margin-top:15px}.timed-response textarea{margin-top:7px}
+
+/* V8 learning tools */
+#chunk-dialog form{padding:26px;display:grid;gap:14px}.chunk-card{border:1px solid var(--border);border-radius:12px;padding:14px}.error-pattern{border-left:3px solid var(--red);padding-left:14px}.v8-badge{background:#e9f4f0;color:#287c75}
