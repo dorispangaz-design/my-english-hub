@@ -248,8 +248,120 @@ async function checkRecallSentence(){
 }
 async function rateRecall(rating){const x=recallQueue[recallIndex],days={again:0,hard:1,good:3,easy:7}[rating],next=new Date();next.setDate(next.getDate()+days);const at=new Date().toISOString();if(x.id){const patch={interval_days:days,repetitions:rating==='again'?0:(x.repetitions||0)+1,due_at:next.toISOString(),last_reviewed_at:at,last_rating:rating,last_recall_answer:recallAnswer,last_sentence_attempt:recallSentence,last_feedback:recallFeedback||{},updated_at:at};if(CLOUD)await api('/rest/v1/active_recall_cards?id=eq.'+x.id,{method:'PATCH',headers:{Prefer:'return=minimal'},body:patch});Object.assign(x,patch);const review={id:uid(),user_id:state.user.id,card_id:x.id,rating,reviewed_at:at,next_due_at:next.toISOString()};if(CLOUD)await api('/rest/v1/recall_reviews',{method:'POST',headers:{Prefer:'return=minimal'},body:review});state.recallReviews.unshift(review);}recallIndex++;recallRevealed=false;recallAnswer='';recallSentence='';recallFeedback=null;recallStage=1;showRecallCard();renderRecall();}
 function nodeKey(type,label){return type+'|'+norm(label);}
-async function buildKnowledgeMap(){const unique=new Map(),add=(type,label,meaning='',track='parenting',metadata={})=>{const k=nodeKey(type,label);if(!unique.has(k))unique.set(k,{user_id:state.user.id,node_type:type,label,meaning,track,metadata});};for(const ch of state.chunks){add('chunk',ch.chunk,ch.meaning_zh,ch.source_track,{chunk_id:ch.id});for(const w of ch.chunk.toLowerCase().split(/[^a-z']+/).filter(w=>w.length>3&&!['someone','something','their','about','after','before','doing','have','with'].includes(w)))add('word',w,'Word component of '+ch.chunk,ch.source_track,{derived_from_chunk:ch.id});}for(const item of state.items){const cat=(item.category||'').toLowerCase(),type=/grammar|语法/.test(cat)?'grammar':/scenario|speaking/.test(cat)?'scenario':/sentence pattern/.test(cat)?'pattern':'note';add(type,item.title,item.content_zh||item.content_en,isPersonalItem(item)?'personal':'parenting',{item_id:item.id});}for(const p of state.errorPaths)add('error',p.error_title,p.fingerprint,'personal',{path_id:p.id});const rows=[...unique.values()];if(CLOUD&&rows.length){const dbUnique=new Map();for(const row of rows)dbUnique.set(row.user_id+'|'+row.node_type+'|'+row.label,row);const safeRows=[...dbUnique.values()];for(let i=0;i<safeRows.length;i+=100)await api('/rest/v1/knowledge_nodes?on_conflict=user_id,node_type,label',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:safeRows.slice(i,i+100)});}state.mapNodes=await paged('/rest/v1/knowledge_nodes?select=*');const byLabel=new Map(state.mapNodes.map(n=>[nodeKey(n.node_type,n.label),n]));const edges=[];const link=(a,b,relation)=>{if(a&&b&&a.id!==b.id)edges.push({user_id:state.user.id,from_node_id:a.id,to_node_id:b.id,relation});};for(const ch of state.chunks){const cn=byLabel.get(nodeKey('chunk',ch.chunk));for(const w of ch.chunk.toLowerCase().split(/[^a-z']+/).filter(w=>w.length>3&&!['someone','something','their','about','after','before','doing','have','with'].includes(w)))link(byLabel.get(nodeKey('word',w)),cn,'builds_to');}for(const item of state.items){const sn=byLabel.get(nodeKey('scenario',item.title))||byLabel.get(nodeKey('pattern',item.title))||byLabel.get(nodeKey('grammar',item.title));if(!sn)continue;for(const ch of state.chunks){if((item.content_en+' '+item.content_zh+' '+item.examples).toLowerCase().includes(ch.chunk.toLowerCase()))link(byLabel.get(nodeKey('chunk',ch.chunk)),sn,'used_in');}}for(const p of state.errorPaths){const e=byLabel.get(nodeKey('error',p.error_title)),ch=state.chunks.find(x=>x.id===p.chunk_id),si=state.items.find(x=>x.id===p.scenario_item_id),cn=ch&&byLabel.get(nodeKey('chunk',ch.chunk)),sn=si&&byLabel.get(nodeKey('scenario',si.title));link(e,cn,'corrects');link(cn,sn,'used_in');if(sn)link(e,sn,'tested_by');}if(edges.length){const edgeUnique=new Map();for(const e of edges)edgeUnique.set(e.user_id+'|'+e.from_node_id+'|'+e.to_node_id+'|'+e.relation,e);const safeEdges=[...edgeUnique.values()];for(let i=0;i<safeEdges.length;i+=100)await api('/rest/v1/knowledge_edges?on_conflict=user_id,from_node_id,to_node_id,relation',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:safeEdges.slice(i,i+100)});}state.mapEdges=await paged('/rest/v1/knowledge_edges?select=*');renderKnowledgeMap();flash('Knowledge map updated / 知识关联图已更新');}
-function renderKnowledgeMap(){const f=$('map-filter')?.value||'',nodes=state.mapNodes.filter(n=>!f||n.node_type===f),edges=state.mapEdges.filter(e=>nodes.some(n=>n.id===e.from_node_id)&&nodes.some(n=>n.id===e.to_node_id));$('knowledge-map-summary').innerHTML=statBlock(nodes.length,'Knowledge nodes / 知识节点','◈')+statBlock(edges.length,'Connections / 关联','↔')+statBlock(new Set(nodes.map(n=>n.node_type)).size,'Types / 类型','⌘');$('knowledge-map-view').innerHTML=nodes.length?'<div class="knowledge-node-grid">'+nodes.slice(0,120).map(n=>'<div class="knowledge-node"><span class="node-type">'+html(n.node_type)+'</span><strong>'+html(n.label)+'</strong><small>'+html(n.meaning||'')+'</small></div>').join('')+'</div>':'<p class="muted">Click Refresh map to build your knowledge map. / 点击更新关联图。</p>';$('knowledge-map-details').innerHTML=edges.map(e=>{const x=nodes.find(n=>n.id===e.from_node_id),y=nodes.find(n=>n.id===e.to_node_id);return '<div class="row-item"><strong>'+html(x?.label||'')+'</strong><span class="chip">'+html(e.relation)+'</span><strong>'+html(y?.label||'')+'</strong></div>';}).join('')||empty('No links yet / 暂无关联');}
+const mapStopWords=new Set(['someone','something','their','about','after','before','doing','have','with']);
+const mapWords=chunk=>String(chunk||'').toLowerCase().split(/[^a-z']+/).filter(w=>w.length>3&&!mapStopWords.has(w));
+function mapItemType(item){const cat=(item.category||'').toLowerCase();return /grammar|语法/.test(cat)?'grammar':/scenario|speaking/.test(cat)?'scenario':/sentence pattern/.test(cat)?'pattern':'note';}
+function mapNodeRows(chunks,items,paths,userId){
+  const unique=new Map();
+  const add=(type,label,meaning='',track='parenting',metadata={})=>{
+    if(!String(label||'').trim())return;
+    const k=nodeKey(type,label);
+    if(!unique.has(k))unique.set(k,{user_id:userId,node_type:type,label,meaning:meaning||'',track:track||'parenting',metadata});
+  };
+  for(const ch of chunks){
+    add('chunk',ch.chunk,ch.meaning_zh,ch.source_track,{chunk_id:ch.id});
+    for(const word of mapWords(ch.chunk))add('word',word,'Word component of '+ch.chunk,ch.source_track,{derived_from_chunk:ch.id});
+  }
+  for(const item of items)add(mapItemType(item),item.title,item.content_zh||item.content_en,isPersonalItem(item)?'personal':'parenting',{item_id:item.id});
+  for(const p of paths)add('error',p.error_title,p.fingerprint,'personal',{path_id:p.id});
+  return [...unique.values()];
+}
+function mapEdgeRows(nodes,chunks,items,paths,userId){
+  const own=nodes.filter(n=>n.user_id===userId);
+  const byLabel=new Map(own.map(n=>[nodeKey(n.node_type,n.label),n]));
+  const byItem=new Map(own.filter(n=>n.metadata?.item_id).map(n=>[n.metadata.item_id,n]));
+  const byChunk=new Map(own.filter(n=>n.metadata?.chunk_id).map(n=>[n.metadata.chunk_id,n]));
+  const byPath=new Map(own.filter(n=>n.metadata?.path_id).map(n=>[n.metadata.path_id,n]));
+  const itemNode=i=>i&&(byItem.get(i.id)||byLabel.get(nodeKey(mapItemType(i),i.title)));
+  const chunkNode=c=>c&&(byChunk.get(c.id)||byLabel.get(nodeKey('chunk',c.chunk)));
+  const chunksById=new Map(chunks.map(c=>[c.id,c])),itemsById=new Map(items.map(i=>[i.id,i]));
+  const edges=new Map();
+  const link=(a,b,relation)=>{
+    if(!a||!b||a.id===b.id)return;
+    const edge={user_id:userId,from_node_id:a.id,to_node_id:b.id,relation};
+    edges.set(JSON.stringify([userId,a.id,b.id,relation]),edge);
+  };
+  for(const ch of chunks){
+    const cn=chunkNode(ch);
+    for(const w of mapWords(ch.chunk))link(byLabel.get(nodeKey('word',w)),cn,'builds_to');
+    const phrase=String(ch.chunk||'').trim().toLowerCase();
+    const tokens=' '+phrase.replace(/[^a-z0-9']+/g,' ')+' ';
+    for(const i of items){
+      const n=itemNode(i);
+      const content=[i.title,i.content_en,i.content_zh,i.examples].filter(Boolean).join(' ').toLowerCase();
+      if(ch.source_item_id===i.id||(phrase.length>=5&&content.includes(phrase)))link(cn,n,'used_in');
+      const title=String(i.title||'').trim().toLowerCase();
+      if(i.kind==='vocabulary'&&title.length>2&&tokens.includes(' '+title+' '))link(n,cn,'builds_to');
+    }
+  }
+  for(const p of paths){
+    const en=byPath.get(p.id)||byLabel.get(nodeKey('error',p.error_title));
+    const cn=chunkNode(chunksById.get(p.chunk_id)),sn=itemNode(itemsById.get(p.scenario_item_id));
+    link(en,cn,'corrects');link(cn,sn,'used_in');link(en,sn,'tested_by');
+  }
+  return [...edges.values()];
+}
+let mapBuilding=false,mapFocus='';
+async function buildKnowledgeMap(){
+  if(mapBuilding)return;
+  if(!CLOUD||!state.user)throw Error('Sign in to build your cloud knowledge map. / 请先登录。');
+  const userId=state.user.id,owner='&user_id=eq.'+encodeURIComponent(userId);
+  const button=document.querySelector('[data-action="build-knowledge-map"]');
+  const originalText=button?.textContent;
+  const checkOwner=()=>{if(state.user?.id!==userId)throw Error('Account changed. Please refresh the map again.');};
+  mapBuilding=true;if(button){button.disabled=true;button.textContent='Updating… / 更新中…';}
+  try{
+    const [chunks,items,paths]=await Promise.all([
+      paged('/rest/v1/language_chunks?select=*&order=id.asc'+owner),
+      paged('/rest/v1/learning_items?select=*&order=id.asc'+owner),
+      paged('/rest/v1/error_learning_paths?select=*&order=id.asc'+owner)
+    ]);
+    checkOwner();
+    // Match the database unique keys and let repeated inserts be ignored atomically.
+    const rows=mapNodeRows(chunks,items,paths,userId);
+    const uniqueRows=[...new Map(rows.map(r=>[JSON.stringify([r.user_id,r.node_type,r.label]),r])).values()];
+    const prefer={Prefer:'resolution=ignore-duplicates,return=minimal'};
+    for(let i=0;i<uniqueRows.length;i+=100){
+      checkOwner();
+      await api('/rest/v1/knowledge_nodes?on_conflict=user_id,node_type,label',{method:'POST',headers:prefer,body:uniqueRows.slice(i,i+100)});
+    }
+    const nodes=await paged('/rest/v1/knowledge_nodes?select=*&order=id.asc'+owner);
+    checkOwner();
+    const edges=mapEdgeRows(nodes,chunks,items,paths,userId);
+    for(let i=0;i<edges.length;i+=100){
+      checkOwner();
+      await api('/rest/v1/knowledge_edges?on_conflict=user_id,from_node_id,to_node_id,relation',{method:'POST',headers:prefer,body:edges.slice(i,i+100)});
+    }
+    const savedEdges=await paged('/rest/v1/knowledge_edges?select=*&order=id.asc'+owner);
+    checkOwner();
+    state.mapNodes=nodes;state.mapEdges=savedEdges;renderKnowledgeMap();
+    flash('Knowledge map updated: '+savedEdges.length+' connections / 已更新 '+savedEdges.length+' 条关联');
+  }finally{
+    mapBuilding=false;if(button){button.disabled=false;button.textContent=originalText;}
+  }
+}
+const mapTypeLabels={word:'Word / 单词',chunk:'Chunk / 组块',pattern:'Pattern / 句型',grammar:'Grammar / 语法',error:'Error / 错误',scenario:'Scenario / 场景',note:'Note / 笔记'};
+const mapRelationLabels={builds_to:'Builds to / 组成组块',used_in:'Used in / 应用于',corrects:'Corrected by / 对应纠正',tested_by:'Retested in / 复测场景',related_to:'Related to / 相关'};
+function renderKnowledgeMap(){
+  const f=$('map-filter')?.value||'',query=norm($('map-search')?.value||'');
+  const all=state.mapNodes,byId=new Map(all.map(n=>[n.id,n]));
+  const allEdges=state.mapEdges.filter(e=>byId.has(e.from_node_id)&&byId.has(e.to_node_id));
+  const counts=new Map();
+  for(const e of allEdges){counts.set(e.from_node_id,(counts.get(e.from_node_id)||0)+1);counts.set(e.to_node_id,(counts.get(e.to_node_id)||0)+1);}
+  const nodes=all.filter(n=>(!f||n.node_type===f)&&(!query||norm(n.label+' '+(n.meaning||'')).includes(query))).sort((a,b)=>(counts.get(b.id)||0)-(counts.get(a.id)||0)||String(a.label).localeCompare(String(b.label)));
+  if(mapFocus&&!nodes.some(n=>n.id===mapFocus))mapFocus='';
+  const visible=new Set(nodes.map(n=>n.id));
+  // Incident edges cross categories; selecting Words must still show Word → Chunk.
+  const edges=allEdges.filter(e=>mapFocus?(e.from_node_id===mapFocus||e.to_node_id===mapFocus):(visible.has(e.from_node_id)||visible.has(e.to_node_id)));
+  $('knowledge-map-summary').innerHTML=statBlock(all.length,'Knowledge nodes / 知识节点','◈')+statBlock(allEdges.length,'Connections / 关联','↔')+statBlock(new Set(all.map(n=>n.node_type)).size,'Types / 类型','⌘');
+  const focus=mapFocus?byId.get(mapFocus):null;
+  const status=$('map-result-status');
+  if(status)status.textContent=nodes.length>120?'Showing 120 of '+nodes.length+' nodes; search to find more. / 显示前 120 项，可搜索更多。':nodes.length+' matching nodes / '+nodes.length+' 个匹配节点';
+  const clear=$('map-clear-focus');if(clear)clear.hidden=!focus;
+  const detailTitle=$('map-detail-title');if(detailTitle)detailTitle.textContent=focus?'Connections for: '+focus.label+' / 当前知识点关联':'Connection details / 关联详情';
+  $('knowledge-map-view').innerHTML=nodes.length?'<div class="knowledge-node-grid">'+nodes.slice(0,120).map(n=>'<button type="button" data-action="focus-map-node" data-id="'+html(n.id)+'" aria-pressed="'+(n.id===mapFocus)+'" class="knowledge-node" style="text-align:left;cursor:pointer;'+(n.id===mapFocus?'outline:2px solid #397b71;':'')+'"><span class="node-type">'+html(mapTypeLabels[n.node_type]||n.node_type)+'</span><strong>'+html(n.label)+'</strong><small>'+html(n.meaning||'')+'</small><small>'+String(counts.get(n.id)||0)+' connections / 关联</small></button>').join('')+'</div>':'<p class="muted">'+(all.length?'No matching nodes / 未找到匹配知识点':'Click Refresh map to build your knowledge map. / 点击更新关联图。')+'</p>';
+  $('knowledge-map-details').innerHTML=edges.length?edges.slice(0,200).map(e=>'<div class="row-item"><strong>'+html(byId.get(e.from_node_id)?.label||'')+'</strong><span class="chip">'+html(mapRelationLabels[e.relation]||e.relation)+'</span><strong>'+html(byId.get(e.to_node_id)?.label||'')+'</strong></div>').join('')+(edges.length>200?'<p class="muted">Showing 200 of '+edges.length+' links. Select or search for a node to narrow the list. / 请搜索或选择知识点查看更多关联。</p>':''):empty('No links yet / 暂无关联');
+}
 
 function renderProgress(model) {
   renderCoverage(model);
@@ -763,6 +875,8 @@ document.body.addEventListener('click', e => {
   if(action==='check-recall-sentence')checkRecallSentence();
   if(action==='rate-recall')rateRecall(el.dataset.rating).catch(e=>flash(errorMessage(e),'error'));
   if(action==='build-knowledge-map')buildKnowledgeMap().catch(e=>flash(errorMessage(e),'error'));
+  if(action==='focus-map-node'){mapFocus=mapFocus===id?'':id;renderKnowledgeMap();if(mapFocus)$('map-connections-panel')?.scrollIntoView({behavior:'smooth',block:'nearest'});}
+  if(action==='clear-map-focus'){mapFocus='';renderKnowledgeMap();}
   if(action==='new-chunk')openChunkEditor();
   if(action==='promote-chunk'){const item=state.items.find(x=>x.id===id);$('chunk-expression').value=el.dataset.chunk;$('chunk-meaning').value=item?.content_zh||'';$('chunk-usage').value='From: '+(item?.title||'');$('chunk-examples').value=item?.examples||'';$('chunk-track').value=item&&isPersonalItem(item)?'personal':'parenting';$('chunk-dialog').showModal();}
   if(action==='speak-chunk'){const x=state.chunks.find(x=>x.id===id);if(x&&'speechSynthesis'in window){const u=new SpeechSynthesisUtterance(x.chunk);u.lang='en-GB';speechSynthesis.speak(u);}}
@@ -803,7 +917,7 @@ document.body.addEventListener('click', e => {
   if (action === 'clear') void clearAccountData();
 });
 $('sidebar-review').addEventListener('click', () => view('dashboard'));
-$('chunk-form').addEventListener('submit',e=>{e.preventDefault();saveChunk();});$('map-filter').addEventListener('change',renderKnowledgeMap);$('chunk-close').addEventListener('click',()=>$('chunk-dialog').close());$('chunk-cancel').addEventListener('click',()=>$('chunk-dialog').close());$('chunk-search').addEventListener('input',renderChunkLibrary);$('chunk-filter').addEventListener('change',renderChunkLibrary);
+$('chunk-form').addEventListener('submit',e=>{e.preventDefault();saveChunk();});$('map-filter').addEventListener('change',()=>{mapFocus='';renderKnowledgeMap();});$('map-search')?.addEventListener('input',()=>{mapFocus='';renderKnowledgeMap();});$('chunk-close').addEventListener('click',()=>$('chunk-dialog').close());$('chunk-cancel').addEventListener('click',()=>$('chunk-dialog').close());$('chunk-search').addEventListener('input',renderChunkLibrary);$('chunk-filter').addEventListener('change',renderChunkLibrary);
 $('notes-search').addEventListener('input', renderLists); $('notes-category').addEventListener('change', renderLists); $('notes-track').addEventListener('change',renderLists); $('words-search').addEventListener('input', renderLists);
 $('editor-form').addEventListener('submit', e => { e.preventDefault(); void saveEditor(); });
 $('cancel-editor').addEventListener('click', () => $('editor-dialog').close()); $('close-editor').addEventListener('click', () => $('editor-dialog').close());
@@ -825,7 +939,7 @@ $('toggle-auth').addEventListener('click', () => { state.authMode = state.authMo
 $('auth-form').addEventListener('submit', async e => { e.preventDefault(); const button = e.target.querySelector('button'); button.disabled = true; try { await cloudAuth($('auth-email').value.trim(), $('auth-password').value); } catch (err) { flash(errorMessage(err), 'error'); } finally { button.disabled = false; } });
 $('signout-button').addEventListener('click', async () => {
   try { await api('/auth/v1/logout', { method: 'POST' }); } catch { /* session may already be expired */ }
-  $('exam-session').innerHTML='';$('practice-session').innerHTML='';$('history-detail').innerHTML='';setSession(null); state.user = null; state.items = []; state.exams = []; state.quiz = null; updateAuthState(); render(); flash('Signed out / 已退出');
+  $('exam-session').innerHTML='';$('practice-session').innerHTML='';$('history-detail').innerHTML='';setSession(null); state.user = null; state.items = []; state.exams = []; state.quiz = null; state.mapNodes=[];state.mapEdges=[];mapFocus=''; updateAuthState(); render(); flash('Signed out / 已退出');
 });
 // Read new cloud lessons automatically while idle, without interrupting a quiz or editor.
 let idleSyncRunning=false;
