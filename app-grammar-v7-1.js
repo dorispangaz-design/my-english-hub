@@ -5,9 +5,9 @@ const CLOUD = /^https:\/\//.test(CONFIG.supabaseUrl || '') && Boolean(CONFIG.sup
 const STORAGE_KEY = 'english-hub-local-v2';
 const SESSION_KEY = 'english-hub-auth-v2';
 const CATEGORIES = ['Grammar', 'Daily Expressions', 'Speaking', 'Listening', 'Writing', 'Pronunciation', 'British vs American', 'Other', 'Vocabulary'];
-const TABS = ['dashboard', 'notebook', 'vocabulary', 'practice', 'exam', 'review', 'mistakes', 'grammar', 'progress', 'settings'];
+const TABS = ['dashboard', 'notebook', 'vocabulary', 'chunks', 'practice', 'exam', 'review', 'mistakes', 'errors', 'grammar', 'progress', 'settings'];
 const STATUS_LABELS = { 'Not Started': 'Not Started · 未学习', Learning: 'Learning · 学习中', 'Needs Review': 'Needs Review · 待复习', Mastered: 'Mastered · 已掌握' };
-const state = { view: 'dashboard', items: [], exams: [], user: null, session: null, quiz: null, authMode: 'sign-in', busy: false };
+const state = { view: 'dashboard', items: [], exams: [], chunks: [], errorPatterns: [], user: null, session: null, quiz: null, authMode: 'sign-in', busy: false };
 
 const $ = id => document.getElementById(id);
 const html = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -83,8 +83,8 @@ async function paged(path) {
 }
 async function loadCloud() {
   const user=await api('/auth/v1/user');
-  const [items,exams]=await Promise.all([paged('/rest/v1/learning_items?select=*&order=created_at.desc,id.asc'),paged('/rest/v1/exam_sessions?select=*&order=created_at.desc,id.asc')]);
-  state.items=items;state.exams=exams;state.user=user;render();
+  const [items,exams,chunks,errors]=await Promise.all([paged('/rest/v1/learning_items?select=*&order=created_at.desc,id.asc'),paged('/rest/v1/exam_sessions?select=*&order=created_at.desc,id.asc'),paged('/rest/v1/language_chunks?select=*&order=updated_at.desc'),paged('/rest/v1/error_patterns?select=*&order=occurrence_count.desc')]);
+  state.items=items;state.exams=exams;state.chunks=chunks;state.errorPatterns=errors;state.user=user;render();
 }
 async function upsertItems(items) {
   if (!items.length) return;
@@ -183,6 +183,17 @@ function renderLists() {
   const words = wordItems().filter(item => !qw || [item.title, item.content_en, item.content_zh, item.examples].join(' ').toLowerCase().includes(qw));
   $('words-list').innerHTML = words.length ? words.map(item => row(item)).join('') : empty('No matching words / 暂无单词');
 }
+
+function chunkCandidates(){const m=new Map();for(const item of state.items){for(const p of String(item.collocations||'').split(/[\n;；]+/).map(x=>x.trim()).filter(x=>x.length>3&&x.length<100)){if(!state.chunks.some(c=>norm(c.chunk)===norm(p))&&!m.has(norm(p)))m.set(norm(p),{phrase:p,item});}}return [...m.values()].slice(0,30);}
+function renderChunkLibrary(){const q=norm($('chunk-search')?.value||''),track=$('chunk-filter')?.value||'';const rows=state.chunks.filter(c=>(!track||c.source_track===track)&&(!q||[c.chunk,c.meaning_zh,c.usage_note,(c.examples||[]).join(' ')].join(' ').toLowerCase().includes(q)));$('chunk-list').innerHTML=rows.length?rows.map(c=>'<div class="row-item"><div><div class="item-title">'+html(c.chunk)+'</div><div class="item-desc">'+html(c.meaning_zh)+'</div><div class="item-desc">'+nl(c.usage_note)+'</div><div class="item-desc">'+(c.examples||[]).map(html).join('<br>')+'</div></div><div class="item-actions"><button class="tiny-button" data-action="speak-chunk" data-id="'+html(c.id)+'">Listen UK</button><button class="tiny-button" data-action="delete-chunk" data-id="'+html(c.id)+'">Delete</button></div></div>').join(''):empty('No saved chunks yet / 暂无语言组块');const candidates=chunkCandidates();$('chunk-suggestions').innerHTML=candidates.length?candidates.map(x=>'<div class="row-item"><div><strong>'+html(x.phrase)+'</strong><div class="item-meta">'+html(x.item.title)+'</div></div><button class="tiny-button" data-action="promote-chunk" data-id="'+html(x.item.id)+'" data-chunk="'+html(x.phrase)+'">Add</button></div>').join(''):empty('No new suggestions / 暂无新候选');}
+function classifyError(a){const t=(a.prompt+' '+a.submitted+' '+a.correct_answer).toLowerCase();if(/didn't|did not|didnt/.test(t))return ['Auxiliary + base verb','did / didn’t 后使用动词原形','did + subject + base verb'];if(/managed to|want .* to|tend to/.test(t))return ['Verb + to-infinitive','部分动词后接 to + 动词原形','managed to + base verb'];if(/spend time|keep .*ing|kept|practis/.test(t))return ['Verb + -ing','spend time / keep 后使用 -ing','spend time doing / keep doing'];if(/arrive at|arrive in|arrive to/.test(t))return ['Preposition: arrive at / in','arrive at + 小地点；arrive in + 城市或国家','arrive at the supermarket'];if(/play with|play toys/.test(t))return ['Verb + preposition chunk','play with + 玩具或物品','play with toys'];if(/past|yesterday|last night|woke|slept|went/.test(t))return ['Past-time consistency','过去事件保持正确时间逻辑','Yesterday, she woke up early.'];return ['Sentence accuracy','句子结构或表达需要再次检查','Use the corrected pattern in a new context.'];}
+function buildErrorPatterns(){const m=new Map();for(const s of [...state.exams].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)))for(const a of s.answers||[]){if(a.correct!==false)continue;const [title,explanation,correct]=classifyError(a),k=norm(title);if(!m.has(k))m.set(k,{fingerprint:k,title,explanation,correct_pattern:correct,occurrence_count:0,unresolved_count:0,last_seen_at:s.created_at,examples:[]});const p=m.get(k);p.occurrence_count++;p.unresolved_count++;p.last_seen_at=s.created_at;if(p.examples.length<5)p.examples.push({prompt:a.prompt,submitted:a.submitted||'',correct:a.correct_answer||''});}return [...m.values()].sort((a,b)=>b.occurrence_count-a.occurrence_count);}
+function renderErrorIntelligence(){const p=state.errorPatterns.length?state.errorPatterns:buildErrorPatterns();$('error-stats').innerHTML=statBlock(p.reduce((n,x)=>n+x.occurrence_count,0),'Recorded wrong answers / 历史错误','!')+statBlock(p.length,'Error patterns / 错误类型','⌘')+statBlock(p.filter(x=>x.occurrence_count>=2).length,'Repeated patterns / 重复错误','↻');$('error-pattern-list').innerHTML=p.length?p.map(x=>'<div class="row-item"><div><div class="item-title">'+html(x.title)+'</div><div class="item-desc">'+html(x.explanation)+'</div><div class="item-desc"><strong>Target:</strong> '+html(x.correct_pattern)+'</div><div class="item-meta">Observed '+x.occurrence_count+' times</div></div><span class="chip '+(x.occurrence_count>=3?'needs':'warn')+'">'+(x.occurrence_count>=3?'High priority':'Monitor')+'</span></div>').join(''):empty('Complete some tests to build your error profile / 完成考试后建立错误档案');const wrong=state.exams.flatMap(s=>(s.answers||[]).filter(a=>a.correct===false).map(a=>({...a,at:s.created_at}))).slice(-12).reverse();$('recent-error-list').innerHTML=wrong.length?wrong.map(a=>'<div class="row-item"><div><strong>'+html(a.prompt)+'</strong><div class="item-desc">Your answer: '+html(a.submitted||'(blank)')+' · Expected: '+html(a.correct_answer||'')+'</div></div><span class="item-meta">'+prettyDate(a.at)+'</span></div>').join(''):empty('No mistakes recorded yet / 暂无错误记录');}
+function openChunkEditor(seed=''){ $('chunk-form').reset();$('chunk-expression').value=seed;$('chunk-dialog').showModal();}
+async function saveChunk(){const chunk=$('chunk-expression').value.trim(),meaning=$('chunk-meaning').value.trim();if(!chunk||!meaning)return;if(state.chunks.some(c=>norm(c.chunk)===norm(chunk))){flash('Chunk already exists / 该组块已存在','error');return;}const row={id:uid(),user_id:state.user?.id,chunk,meaning_zh:meaning,usage_note:$('chunk-usage').value.trim(),examples:$('chunk-examples').value.split('\n').map(x=>x.trim()).filter(Boolean),source_track:$('chunk-track').value,tags:[],created_at:new Date().toISOString(),updated_at:new Date().toISOString()};try{if(CLOUD)await api('/rest/v1/language_chunks',{method:'POST',headers:{Prefer:'return=minimal'},body:row});state.chunks.unshift(row);$('chunk-dialog').close();renderChunkLibrary();flash('Chunk saved / 组块已保存');}catch(e){flash(errorMessage(e),'error');}}
+async function refreshErrorPatterns(){const patterns=buildErrorPatterns();if(CLOUD&&patterns.length){const rows=patterns.map(p=>({...p,user_id:state.user.id,status:p.occurrence_count>=3?'active':'improving',updated_at:new Date().toISOString()}));await api('/rest/v1/error_patterns?on_conflict=user_id,fingerprint',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:rows});}state.errorPatterns=patterns;renderErrorIntelligence();flash('Error patterns refreshed / 错误规律已更新');}
+function adaptiveExam(){const rows=studyModel().records.filter(r=>!r.today);const rank=rows.map(r=>({...r,priority:(r.wrong?100:0)+(r.due?60:0)+(r.unseen?30:0)+r.errors*10})).sort((a,b)=>b.priority-a.priority);const chosen=[],skills=new Set();const skill=r=>r.track==='applied'||r.track==='system'?'grammar':r.item.category==='Language Chunks'?'chunks':r.item.category==='Sentence Pattern Drills'?'sentence_formation':r.item.category==='Paraphrasing'?'paraphrasing':r.q.format==='scenario'?'scenario':'general';for(const r of rank){if(chosen.length===5)break;const k=skill(r);if(!skills.has(k)){skills.add(k);chosen.push(r);}}for(const r of rank){if(chosen.length===5)break;if(!chosen.some(x=>x.key===r.key))chosen.push(r);}beginQuiz('exam',chosen,'Adaptive Exam / 自适应能力测试');}
+
 function renderProgress(model) {
   renderCoverage(model);
   const exams = state.exams.filter(e => e.mode === 'exam'); const scores = exams.map(e => e.score), mastered = state.items.filter(i => status(i) === 'Mastered');
@@ -197,7 +208,7 @@ function render() {
  const cats=[...new Set([...CATEGORIES,'Mum & Nini',...state.items.map(x=>x.category)])].filter(Boolean);
  for(const id of ['notes-category','exam-category','practice-category']){const el=$(id),current=el.value;el.innerHTML='<option value="">All categories / 全部分类</option>'+cats.map(x=>'<option>'+html(x)+'</option>').join('');el.value=cats.includes(current)?current:'';}
  const model=studyModel();
- renderDashboard(model);renderLists();renderSmartReview(model);renderMistakes(model);renderProgress(model);renderGrammar(model);renderTracks(model);updateAuthState();
+ renderDashboard(model);renderLists();renderSmartReview(model);renderMistakes(model);renderProgress(model);renderGrammar(model);renderTracks(model);renderChunkLibrary();renderErrorIntelligence();updateAuthState();
 }
 
 function openEditor(kind, item = null) {
@@ -688,6 +699,12 @@ document.body.addEventListener('click', e => {
   const el = e.target.closest('[data-action],[data-view]'); if (!el) return;
   if (el.dataset.view) { view(el.dataset.view); return; }
   const action = el.dataset.action, id = el.dataset.id;
+  if(action==='new-chunk')openChunkEditor();
+  if(action==='promote-chunk'){const item=state.items.find(x=>x.id===id);$('chunk-expression').value=el.dataset.chunk;$('chunk-meaning').value=item?.content_zh||'';$('chunk-usage').value='From: '+(item?.title||'');$('chunk-examples').value=item?.examples||'';$('chunk-track').value=item&&isPersonalItem(item)?'personal':'parenting';$('chunk-dialog').showModal();}
+  if(action==='speak-chunk'){const x=state.chunks.find(x=>x.id===id);if(x&&'speechSynthesis'in window){const u=new SpeechSynthesisUtterance(x.chunk);u.lang='en-GB';speechSynthesis.speak(u);}}
+  if(action==='delete-chunk'){if(confirm('Delete this chunk?'))api('/rest/v1/language_chunks?id=eq.'+encodeURIComponent(id),{method:'DELETE'}).then(()=>{state.chunks=state.chunks.filter(x=>x.id!==id);renderChunkLibrary();}).catch(e=>flash(errorMessage(e),'error'));}
+  if(action==='refresh-errors')refreshErrorPatterns().catch(e=>flash(errorMessage(e),'error'));
+  if(action==='adaptive-exam')adaptiveExam();
   if(action==='open-timed-task')openTimedTask(el.dataset.task);
   if(action==='close-timed-task'){$('timed-task-panel').innerHTML='';}
   if(action==='speak-text'){const text=el.dataset.text;if('speechSynthesis' in window){const u=new SpeechSynthesisUtterance(text);u.lang='en-GB';const v=speechSynthesis.getVoices().find(v=>v.lang==='en-GB');if(v)u.voice=v;speechSynthesis.cancel();speechSynthesis.speak(u);}else flash('Browser speech unavailable');}
@@ -721,6 +738,7 @@ document.body.addEventListener('click', e => {
   if (action === 'clear') void clearAccountData();
 });
 $('sidebar-review').addEventListener('click', () => view('dashboard'));
+$('chunk-form').addEventListener('submit',e=>{e.preventDefault();saveChunk();});$('chunk-close').addEventListener('click',()=>$('chunk-dialog').close());$('chunk-cancel').addEventListener('click',()=>$('chunk-dialog').close());$('chunk-search').addEventListener('input',renderChunkLibrary);$('chunk-filter').addEventListener('change',renderChunkLibrary);
 $('notes-search').addEventListener('input', renderLists); $('notes-category').addEventListener('change', renderLists); $('notes-track').addEventListener('change',renderLists); $('words-search').addEventListener('input', renderLists);
 $('editor-form').addEventListener('submit', e => { e.preventDefault(); void saveEditor(); });
 $('cancel-editor').addEventListener('click', () => $('editor-dialog').close()); $('close-editor').addEventListener('click', () => $('editor-dialog').close());
