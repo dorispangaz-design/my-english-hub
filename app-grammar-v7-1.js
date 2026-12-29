@@ -284,7 +284,7 @@ function isPersonalItem(item){return (item.tags||[]).includes('Personal English 
 function questionTrack(item,q){
   if(isSystemGrammar(item))return 'system';
   if(isAppliedGrammar(item))return 'applied';
-  if(isPersonalItem(item))return 'personal';
+  if(isPersonalItem(item) || /Speaking Scenarios/i.test(item.category||''))return 'personal';
   if(q?.study_track==='applied' || /语法|grammar|时态|tense|主谓一致|第三人称单数|动词原形|动词变化|现在进行时|一般现在时|一般过去时|现在完成时|句型结构|纠错/i.test(q?.prompt||''))return 'applied';
   return 'parenting';
 }
@@ -448,21 +448,25 @@ function priorityQuestions(records) {
 function dailyPlan(model) {
   const available=model.records.filter(r=>!r.today);
   const core=available.filter(r=>r.track==='parenting'||r.track==='personal');
+  const speaking=available.filter(r=>r.track==='personal' && /Speaking Scenarios/i.test(r.item.category||''));
+  const general=core.filter(r=>!(/Speaking Scenarios/i.test(r.item.category||'')));
   const grammar=available.filter(r=>(r.track==='applied'||r.track==='system') && (r.wrong||r.due||r.unseen));
   const grammarDone=model.records.filter(r=>(r.track==='applied'||r.track==='system')&&r.today).length;
-  const remaining=Math.max(0,DAILY_TARGET-model.todayAnswered.size),tasks={wrong:[],due:[],new:[],grammar:[]};
+  const tasks={wrong:[],due:[],new:[],grammar:[],scenario:[]};
+  tasks.scenario=priorityQuestions(speaking).slice(0,1);
+  const remaining=Math.max(0,DAILY_TARGET-model.todayAnswered.size-tasks.scenario.length);
   const grammarLimit=Math.min(remaining,Math.max(0,DAILY_GRAMMAR_CAP-grammarDone),grammar.length);
   tasks.grammar=priorityQuestions(grammar).slice(0,grammarLimit);
-  const queues={wrong:sortedWrong(core),due:sortedDue(core),new:spreadNew(core.filter(r=>r.unseen))};
+  const queues={wrong:sortedWrong(general),due:sortedDue(general),new:spreadNew(general.filter(r=>r.unseen))};
   let left=remaining-tasks.grammar.length;
-  for(const [kind,quota] of [['wrong',5],['due',5],['new',5]]) {
+  for(const [kind,quota] of [['wrong',4],['due',4],['new',4]]) {
     const take=Math.min(left,quota,queues[kind].length);
     tasks[kind].push(...queues[kind].splice(0,take));left-=take;
   }
   for(const kind of ['wrong','due','new']) {
     const take=Math.min(left,queues[kind].length);tasks[kind].push(...queues[kind].splice(0,take));left-=take;
   }
-  return {tasks,remaining,questions:[...tasks.wrong,...tasks.due,...tasks.new,...tasks.grammar]};
+  return {tasks,remaining,questions:[...tasks.wrong,...tasks.due,...tasks.new,...tasks.grammar,...tasks.scenario]};
 }
 function selectStudyQuestions(model,source,category,count,track='all') {
   const rows=model.records.filter(r=>(track==='all'||r.track===track)&&(!category||r.item.category===category) &&
@@ -482,7 +486,8 @@ function renderDaily(model) {
     ['wrong','Wrong answers','错题巩固','优先修复最近答错的题目'],
     ['due','Spaced review','间隔复习','复习今天已到期的题目'],
     ['new','First-time questions','首次测试','优先覆盖从未测试过的亲子英语题目'],
-    ['grammar','Learned grammar','已学语法','仅已学并解锁，最多3道，计入每日目标']
+    ['grammar','Learned grammar','已学语法','仅已学并解锁，最多3道，计入每日目标'],
+    ['scenario','Real-life speaking','真实场景表达','一个具体生活场景，用自己的话完成至少4句表达']
   ];
   const heading=done>=DAILY_TARGET?'Daily goal completed / 今日目标已完成':plan.questions.length?'Today’s study plan / 今日智能学习':'All caught up / 今日没有额外待学题目';
   $('daily-study').innerHTML='<div class="study-head"><div><div class="small-label">'+html(day(model.now))+'</div><h2>'+heading+'</h2><p>15 unique questions daily · 每日目标15道不同考题（已学语法最多3道）</p></div><div class="study-number">'+done+'<small> / '+DAILY_TARGET+'</small></div></div>'+
@@ -490,7 +495,7 @@ function renderDaily(model) {
     '<div class="study-tasks">'+taskInfo.map(([key,en,zh,desc])=>'<div class="study-task"><div><h3>'+en+' <small>'+zh+'</small></h3><p>'+desc+'</p></div><strong>'+plan.tasks[key].length+'</strong><button class="button button-outline" data-action="daily-task" data-task="'+key+'" '+(!plan.tasks[key].length?'disabled':'')+'>Start / 开始</button></div>').join('')+'</div>'+
     '<div class="button-row"><button class="button button-primary" data-action="daily-start" '+(!plan.questions.length?'disabled':'')+'>Start today’s learning / 开始今日学习</button><button class="button button-outline" data-action="daily-exam" '+(!model.total?'disabled':'')+'>5-question exam / 5题考试</button></div>'+
     (model.unresolved?'<p class="small study-tip">还有 '+model.unresolved+' 道待纠正错题。当天答错的题可在错题本继续重做，不重复计入今日目标。 <button class="text-button" data-view="mistakes">Open mistakes / 错题本 →</button></p>':'')+
-    '<div class="study-tip"><button class="text-button" data-view="grammar">Grammar path / 语法学习路线 →</button> · 每周建议2节小课，未学习的语法不参加测试。</div>'+studyCardNotes(plan.questions);
+    '<div class="study-tip"><strong>45-minute speaking plan / 每日45分钟训练</strong><div class="study-time-grid"><span>10 min · Listening & chunks / 精听与语言组块</span><span>5 min · Shadowing / 影子跟读</span><span>10 min · Sentence patterns / 句型自动化</span><span>15 min · Output & error review / 主动输出与错题复测</span><span>5 min · Independent retelling / 自主复述</span></div><button class="text-button" data-view="grammar">Grammar path / 语法学习路线 →</button> · 语法只考实际学过的内容。</div>'+studyCardNotes(plan.questions);
 }
 function renderCoverage(model) {
   const pct=model.total?Math.round(model.tested/model.total*100):0;
@@ -537,7 +542,7 @@ function beginQuiz(mode,records,label='') {
   if (!records.length) { flash('No eligible questions for this scope. / 当前范围暂无可测试考题','error'); return; }
   if(state.quiz && state.quiz.stage!=='done' && !confirm('Replace your current session? / 放弃当前测试？'))return;
   const questions=records.map(r=>({id:uid(),item_id:r.item.id,explanation:[r.item.content_en,r.item.content_zh,r.item.examples,r.item.mistakes].filter(Boolean).join('\n'),
-      ...r.q,format:r.q.format==='choice'?'choice':r.q.format==='self'?'self':'typed',question_key:r.q.prompt}));
+      ...r.q,format:r.q.format==='choice'?'choice':r.q.format==='scenario'?'scenario':r.q.format==='self'?'self':'typed',question_key:r.q.prompt}));
   $('exam-session').innerHTML='';$('practice-session').innerHTML='';
   state.quiz={id:uid(),mode,questions,started:new Date().toISOString(),answers:{},checked:{},stage:'taking',label};
   view(mode==='exam'?'exam':'practice');renderQuiz();
@@ -563,16 +568,17 @@ function renderQuiz() {
   const q = state.quiz; if (!q) return;
   const container = $(q.mode === 'exam' ? 'exam-session' : 'practice-session');
   if (q.stage === 'done') { renderQuizResults(); return; }
-  const selfQuestions = q.questions.filter(x => x.format === 'self');
-  const stageNote = q.stage === 'self-check' ? '<p class="muted small">Self-check: reveal the reference answer, then mark whether your answer was correct. / 对照标准答案后自行判断。</p>' : '<p class="muted small">Answer all you can before submitting. / 请独立完成测试。</p>';
+  const selfQuestions = q.questions.filter(x => x.format === 'self' || x.format === 'scenario');
+  const stageNote = q.stage === 'self-check' ? '<p class="muted small">Assess your own response against the task criteria. Different natural, correct answers are accepted; there is no fixed sentence to memorise. / 根据任务要求和评分标准自评，不需要与笔记或范文逐字一致。</p>' : '<p class="muted small">Use your own words. Focus on getting the message across naturally; do not copy your notes. / 用自己的话表达，重点是自然、准确地传达意思，不要照抄笔记。</p>';
   container.innerHTML = `<article class="panel"><div class="panel-heading"><h2>${html(q.label || (q.mode === 'exam' ? 'Exam' : 'Practice'))} · In progress</h2><span class="chip">${q.questions.length} questions / 题</span></div>${stageNote}` + q.questions.map((question, index) => {
     const answer = q.answers[question.id] || '';
     let controls = '';
     if (question.format === 'choice') controls = question.choices.map(choice => `<label class="option"><input type="radio" name="choice-${question.id}" value="${html(choice)}" ${choice === answer ? 'checked' : ''} ${q.stage !== 'taking' ? 'disabled' : ''} /> <span>${html(choice)}</span></label>`).join('');
     if (question.format === 'typed') controls = `<input id="answer-${question.id}" class="answer-input" placeholder="Type your answer…" value="${html(answer)}" ${q.stage !== 'taking' ? 'disabled' : ''} />`;
-    if (question.format === 'self') controls = `<textarea id="answer-${question.id}" rows="3" placeholder="Write your own answer here…" ${q.stage !== 'taking' ? 'disabled' : ''}>${html(answer)}</textarea>`;
-    if (q.stage === 'self-check') controls += `<div class="answer-reference"><strong>Reference answer:</strong><br/>${nl(question.correct_answer)}${question.explanation ? `<br/><br/><span class="muted">${nl(question.explanation)}</span>` : ''}</div>` + (question.format === 'self' ? `<label class="option"><input type="checkbox" data-self-check="${question.id}" ${q.checked[question.id] ? 'checked' : ''} /> I answered correctly / 我认为回答正确（自行评分）</label>` : `<p class="small ${isCorrect(question,answer) ? 'review-correct' : 'review-wrong'}">${isCorrect(question,answer) ? 'Correct / 正确' : 'Needs Review / 待复习'}</p>`);
-    return `<div class="question"><div class="question-number">QUESTION ${index + 1} · ${question.format === 'self' ? 'SELF-GRADED' : 'AUTO-GRADED'}</div><h3>${html(question.prompt)}</h3>${controls}</div>`;
+    if (question.format === 'self' || question.format === 'scenario') controls = `<textarea id="answer-${question.id}" rows="${question.format==='scenario'?7:3}" placeholder="${question.format==='scenario'?'Speak in your own words. Write your response here…':'Write your own answer here…'}" ${q.stage !== 'taking' ? 'disabled' : ''}>${html(answer)}</textarea>`;
+    if(question.format==='scenario') controls='<div class="scenario-brief"><div><strong>SCENE / 场景</strong><p>'+nl(question.scenario||'')+'</p></div><div><strong>YOUR TASK / 你的任务</strong><p>'+nl(question.task||question.prompt)+'</p></div><div><strong>INCLUDE / 表达要点</strong><p>'+nl(question.requirements||'')+'</p></div><p class="muted small">Aim for at least '+(question.min_sentences||4)+' connected sentences. More than one answer can be correct. / 至少'+(question.min_sentences||4)+'句连贯表达，答案不唯一。</p></div>'+controls;
+    if (q.stage === 'self-check') controls += (question.format === 'scenario' ? `<div class="answer-reference"><strong>Self-assessment rubric / 自评标准</strong><p>${nl(question.rubric||'')}</p><p class="small muted">Check this only if your response fulfils the task, is understandable and natural, and uses your own wording.</p></div>` : `<div class="answer-reference"><strong>Reference / 参考说明:</strong><br/>${nl(question.correct_answer)}${question.explanation ? `<br/><br/><span class="muted">${nl(question.explanation)}</span>` : ''}</div>`) + ((question.format === 'self'||question.format==='scenario') ? `<label class="option"><input type="checkbox" data-self-check="${question.id}" ${q.checked[question.id] ? 'checked' : ''} /> ${question.format==='scenario'?'My response meets the task and rubric / 我的表达完成了任务且符合评分标准':'I answered correctly / 我认为回答正确'}</label>` : `<p class="small ${isCorrect(question,answer) ? 'review-correct' : 'review-wrong'}">${isCorrect(question,answer) ? 'Correct / 正确' : 'Needs Review / 待复习'}</p>`);
+    return `<div class="question"><div class="question-number">QUESTION ${index + 1} · ${question.format === 'scenario'?'REAL-LIFE SPEAKING':question.format === 'self' ? 'SELF-GRADED' : 'AUTO-GRADED'}</div><h3>${html(question.prompt)}</h3>${controls}</div>`;
   }).join('') + `<div class="quiz-footer"><span class="muted small">${selfQuestions.length} open-ended / 开放题</span><button class="button button-primary" data-action="${q.stage === 'taking' ? 'check-quiz' : 'submit-quiz'}">${q.stage === 'taking' ? 'Review answers →' : 'Submit & score →'}</button></div></article>`;
 }
 function checkQuiz() { if (!state.quiz) return; readQuizInputs(); state.quiz.stage = 'self-check'; renderQuiz(); }
@@ -580,10 +586,10 @@ async function finishQuiz() {
   const q = state.quiz; if (!q || q.stage !== 'self-check'||q.saving) return; q.saving=true;
   const submit=document.querySelector('[data-action="submit-quiz"]');if(submit)submit.disabled=true;
   document.querySelectorAll('[data-self-check]').forEach(input => { q.checked[input.dataset.selfCheck] = input.checked; });
-  const answered = q.questions.map(question => ({ ...question, submitted: q.answers[question.id] || '', correct: question.format === 'self' ? !!q.checked[question.id] && !!q.answers[question.id]?.trim() : isCorrect(question,q.answers[question.id]) }));
+  const answered = q.questions.map(question => ({ ...question, submitted: q.answers[question.id] || '', correct: (question.format === 'self'||question.format==='scenario') ? !!q.checked[question.id] && !!q.answers[question.id]?.trim() : isCorrect(question,q.answers[question.id]) }));
   const correct = answered.filter(x => x.correct).length, total = answered.length;
   const score = Math.round(100 * correct / total);
-  const session = { id: q.id, mode: q.mode, score, correct, total, self_graded: answered.filter(a => a.format === 'self').length, answers: answered, created_at: new Date().toISOString() };
+  const session = { id: q.id, mode: q.mode, score, correct, total, self_graded: answered.filter(a => a.format === 'self'||a.format==='scenario').length, answers: answered, created_at: new Date().toISOString() };
   const updated=[];
   const enabledKeys=new Set(studyModel().records.map(r=>r.key));
   const grouped=new Map();
@@ -591,7 +597,7 @@ async function finishQuiz() {
   for(const [id,answers] of grouped){
     const item=state.items.find(x=>x.id===id);if(!item)continue;
     const rate=answers.filter(a=>a.correct).length/answers.length;
-    const attempt={at:session.created_at,correct:rate>=.9,rate,format:answers.some(a=>a.format==='typed')?'typed':answers.some(a=>a.format==='self')?'self':'choice',self_graded:answers.some(a=>a.format==='self'),covered:answers.filter(a=>a.correct).map(a=>a.question_key).filter(Boolean)};
+    const attempt={at:session.created_at,correct:rate>=.9,rate,format:answers.some(a=>a.format==='typed')?'typed':answers.some(a=>a.format==='scenario')?'scenario':answers.some(a=>a.format==='self')?'self':'choice',self_graded:answers.some(a=>a.format==='self'),covered:answers.filter(a=>a.correct).map(a=>a.question_key).filter(Boolean)};
     const history=[...(item.attempt_history||[]),attempt].slice(-70);
     const streak=[];for(let n=history.length-1;n>=0&&history[n].correct;n--)streak.push(history[n]);
     const days=new Set(streak.map(a=>day(a.at))).size,active=streak.some(a=>a.format!=='choice'),covered=new Set(streak.flatMap(a=>a.covered||[]));
